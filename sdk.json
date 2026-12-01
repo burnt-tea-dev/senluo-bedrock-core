@@ -4,7 +4,7 @@
   "files": {
     "scripts/host_api/event_router.js": {
       "source": "src/host_api/event_router.js",
-      "sha256": "aea3a859dc6ed4990ca4332f2f10b357c0b77f6c03042be75a8d808e1df493ee"
+      "sha256": "fb44efd581a23d57d416ed15921968a32e867f192911098046d22f4b9b530160"
     },
     "scripts/host_api/food_api_core.js": {
       "source": "src/host_api/food_api_core.js",

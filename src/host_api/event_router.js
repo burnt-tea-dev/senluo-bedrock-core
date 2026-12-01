@@ -55,6 +55,10 @@ export function playerCraftRecipeEvents(world){
 }
 
 export function scriptEvents(system,namespaces){
+ if(namespaces!==undefined&&(!Array.isArray(namespaces)||
+    Array.from(namespaces).some(namespace=>typeof namespace!=='string'||namespace.length===0))){
+  throw new TypeError('namespaces must be an array of non-empty strings');
+ }
  let channels=systems.get(system);
  if(!channels){
   channels=new Map();
