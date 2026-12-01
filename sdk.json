@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "version": "0.1.2",
+  "version": "0.1.3",
   "files": {
     "scripts/host_api/event_router.js": {
       "source": "src/host_api/event_router.js",
-      "sha256": "7d289209b059233e0d71a1e87cbb329ccd6f6c963ef75fc0b7260d5ec0bc0aa6"
+      "sha256": "aea3a859dc6ed4990ca4332f2f10b357c0b77f6c03042be75a8d808e1df493ee"
     },
     "scripts/host_api/food_api_core.js": {
       "source": "src/host_api/food_api_core.js",

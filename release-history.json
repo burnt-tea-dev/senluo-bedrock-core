@@ -4245,5 +4245,21 @@
       "tools/tacz_startup.py": "3927412eb87edd2b5ca7bff48dd24ff719ceb10e3279f3b3141bc509a69264ff",
       "tools/verify_archive_portability.py": "4bbbd295ce3253830da8f755552df0c9d30502aafc51e524b349e1d2be720080"
     }
+  },
+  "0.1.3": {
+    "sdk_version": "0.1.3",
+    "cookery_version": [
+      1,
+      6,
+      20015
+    ],
+    "scope": "Source candidate for optional native script-event namespace filters. Existing unfiltered subscriptions and food metadata retain their behavior. No archive publication or gameplay observation.",
+    "payloads": {
+      "LICENSE": "58315e3981805465363ced3824298e61564bab9946d23d16c2df5a1395b9c99a",
+      "sdk.json": "1c95d918268c830b4c6ef93c90171416480097b601efc023b6cbdca02fd85e43",
+      "resources/texts/food_api.lang": "06fb17d982e51b38461ebe0eb811c60d8addaabdc225250d1c18f686a2ab2234",
+      "src/host_api/event_router.js": "aea3a859dc6ed4990ca4332f2f10b357c0b77f6c03042be75a8d808e1df493ee",
+      "src/host_api/food_api_core.js": "63794a5c86263a058f1424119cd3a5445db7a70fc64bb9d32c6a11fc9a160542"
+    }
   }
 }
