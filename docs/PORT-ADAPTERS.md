@@ -99,12 +99,11 @@ These source and hash checks prove that the local transformations match the
 pinned inputs. They do not prove Bedrock engine behavior, rendered client
 results, or full-family parity with LIVE.
 
-The G205 source-candidate first-person descriptor is
-`adapters/ie-grilling-2.8.205.json`. It is included because the pinned G205
-Grilling controller bytes match G203 exactly; its generated controller hash is
-therefore unchanged. It adds no Grilling or Immersive Eating gameplay change.
-Use it only with the matching original Immersive Eating archive and G205
-Grilling input. This is still a local source candidate, not client acceptance.
+To reproduce the earlier G205 export, use the toolkit `v0.5.0` checkout and
+its `adapters/ie-grilling-2.8.205.json` with the matching G205 Grilling input.
+The G205 and G203 controller bytes and generated controller hashes match.
+The current export command defaults to the G203 descriptor and checks its
+exact Grilling archive hash.
 
 ## Cookery guide startup receiver (G205, toolkit 0.6.0)
 
@@ -141,6 +140,10 @@ Use the exact public Grilling source checkout pinned in
 [`ie-grilling-2.8.206.json`](../adapters/ie-grilling-2.8.206.json), and obtain the
 original IE1.1.0 archive separately. The local tool calls Grilling's canonical
 `tools/compose_held_player.py`; the server integration uses the same composer.
+
+For the historical G207 or G208 family recipes, build the matching IE input
+from Core `64ddb63914d34b6416f5be4246aade800191ad22` or `v0.24.0`, respectively.
+The current player presentation installer defaults to the G212 descriptor.
 
 ```sh
 python tools/build_grilling_input.py --source /path/to/grilling-source \
