@@ -48,6 +48,37 @@ test('craft route stays lazy on engines without that optional API',()=>{
  assert.equal(calls.at(-1),'test:reply');assert.equal(s.afterEvents.scriptEventReceive.handlers.size,0);
 });
 
+test('script event filters are forwarded without changing unfiltered subscriptions',()=>{
+ const subscriptions=[],unsubscribed=[];
+ const s={afterEvents:{scriptEventReceive:{
+  subscribe(...args){subscriptions.push(args)},unsubscribe(fn){unsubscribed.push(fn)},
+ }}};
+ const all=scriptEvents(s);
+ const filtered=scriptEvents(s,['guide','food']);
+ assert.equal(scriptEvents(s,['food','guide']),filtered);
+ assert.equal(subscriptions.length,0);
+ const stopFiltered=filtered('guide',()=>{});
+ const stopOther=scriptEvents(s,['oil'])('oil',()=>{});
+ const stopAll=all('all',()=>{});
+ const stopSecond=scriptEvents(s)('second',()=>{});
+ assert.deepEqual(subscriptions.map(([, ...options])=>options),[
+  [{namespaces:['food','guide']}], [{namespaces:['oil']}], [],
+ ]);
+ stopAll();
+ assert.deepEqual(unsubscribed,[]);
+ stopFiltered();stopSecond();stopOther();
+ assert.deepEqual(unsubscribed,[subscriptions[0][0],subscriptions[2][0],subscriptions[1][0]]);
+});
+
+test('script event namespaces require an array of non-empty strings',()=>{
+ const system={};
+ const invalidNamespaces=['guide',new Set(['guide']),null,{},[''],['guide',42],Array(1)];
+ for(const namespaces of invalidNamespaces){
+  assert.throws(()=>scriptEvents(system,namespaces),TypeError);
+ }
+ assert.doesNotThrow(()=>scriptEvents(system,[]));
+});
+
 test('public food carrier preserves player lore and exact legacy deadlines',()=>{
  const custom={text:'Player note'},legacy={v:1,hotUntil:1201,seasoning:['test:salt'],nativeVariant:7,quality:2};
  const rows=publicFoodLoreRows([custom],legacy);

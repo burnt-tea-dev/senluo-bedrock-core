@@ -14,14 +14,17 @@ function interact(routes,event){
  }
  for(const route of targets)if(route.observe)invoke(route,event);
 }
-function channel(subscribe,unsubscribe,dispatch=broadcast,exclusive=false){
+function channel(subscribe,unsubscribe,dispatch=broadcast,exclusive=false,namespaces){
  let routes=[];
  // Replace the array only when subscriptions change. An in-flight dispatch
  // keeps its snapshot even if a callback adds or removes a route.
  const receive=event=>dispatch(routes,event);
  return (id,handle,{priority=0,blocks,observe=false}={})=>{
   if(exclusive&&routes.some(route=>route.id===id))throw Error('Duplicate block interaction owner: '+id);
-  if(!routes.length)subscribe(receive);
+  if(!routes.length){
+   if(namespaces===undefined)subscribe(receive);
+   else subscribe(receive,{namespaces});
+  }
   const route={id,handle,priority,blocks:blocks&&new Set(blocks),observe};
   routes=[...routes,route].sort((a,b)=>a.priority-b.priority);
   return ()=>{
@@ -51,11 +54,26 @@ export function playerCraftRecipeEvents(world){
  return register;
 }
 
-export function scriptEvents(system){
- let register=systems.get(system);
+export function scriptEvents(system,namespaces){
+ if(namespaces!==undefined&&(!Array.isArray(namespaces)||
+    Array.from(namespaces).some(namespace=>typeof namespace!=='string'||namespace.length===0))){
+  throw new TypeError('namespaces must be an array of non-empty strings');
+ }
+ let channels=systems.get(system);
+ if(!channels){
+  channels=new Map();
+  systems.set(system,channels);
+ }
+ const filter=namespaces===undefined?undefined:[...new Set(namespaces)].sort();
+ const key=JSON.stringify(filter);
+ let register=channels.get(key);
  if(!register){
-  register=channel(fn=>system.afterEvents.scriptEventReceive.subscribe(fn),fn=>system.afterEvents.scriptEventReceive.unsubscribe(fn));
-  systems.set(system,register);
+  register=channel(
+   (...args)=>system.afterEvents.scriptEventReceive.subscribe(...args),
+   fn=>system.afterEvents.scriptEventReceive.unsubscribe(fn),
+   broadcast,false,filter,
+  );
+  channels.set(key,register);
  }
  return register;
 }

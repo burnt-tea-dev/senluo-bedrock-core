@@ -1,4 +1,4 @@
-# SDK 0.1.2 source candidate
+# SDK source and contracts
 
 `sdk.json` is the export and provenance authority. Its two modules originated in
 the owned Grilling runtime at the recorded commit. Core maintains them now;
@@ -8,7 +8,12 @@ Consumers pin the Core commit, manifest hash and each exported file hash. Update
 Core first, then regenerate consumers; never edit a generated consumer directly.
 
 `host_api/event_router.js` accepts the consumer's native `world` or `system`.
-It shares one subscription per event inside that JavaScript module instance.
+It shares native subscriptions inside that JavaScript module instance.
+`scriptEvents(system)` receives all script events as before.
+`scriptEvents(system, ['example'])` forwards those namespaces to the native
+signal. A supplied filter must be an array of non-empty strings or the router
+throws `TypeError`. Routes with the same namespace set share a subscription and
+run in priority order. Different sets and the unfiltered routes subscribe independently.
 Interaction owners run in priority order, respect cancellation and can be
 followed by observers. Removing a route releases its subscription when empty.
 Separate behavior packs still have separate JavaScript buses. The optional

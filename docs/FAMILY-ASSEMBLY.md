@@ -193,8 +193,8 @@ they do not establish compatibility with every third-party player override.
 `public-minimal-player.json` preserves the previous G213 → G218 player-complete
 recipe. Select it explicitly with the original source references; the new
 active default is `public-minimal.json`; `public-minimal-g219-player.json` and
-`public-minimal-g233-player.json` remain explicit historical inputs. Old descriptors and all previously
-published identities remain unchanged.
+`public-minimal-g233-player.json` remain explicit historical inputs. To rebuild
+historical IE inputs, use the matching [toolkit revisions](PORT-ADAPTERS.md#g206-selected-player-presentation).
 
 
 Historical G203/G205 startup/decoding/family instructions are preserved at
