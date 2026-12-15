@@ -231,6 +231,144 @@ class AssembleFamilyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "refusing to replace"):
                 assembler.assemble(recipe, recipe_path, inputs, output)
 
+    def generated_recipe(self, packs, **extra):
+        recipe = {"schema": 1, "id": "test:generated", "version": "1",
+                  "inputs": {"unused": {"filename": "unused.bin", "sha256": digest(b"unused")}},
+                  "packs": [], "order": {"BP": [], "RP": []}, **extra}
+        for pack_id, side, files, dependencies in packs:
+            manifest = {"header": {"uuid": pack_id + "-uuid", "version": [1, 0, 0]},
+                        "modules": [{"uuid": pack_id + "-module", "version": [1, 0, 0]}]}
+            if dependencies is not None:
+                manifest["dependencies"] = dependencies
+            contents = {"manifest.json": json.dumps(manifest), **files}
+            recipe["packs"].append({"id": pack_id, "uuid": pack_id + "-uuid", "version": [1, 0, 0], "side": side,
+                                    "modules": [{"uuid": pack_id + "-module", "version": [1, 0, 0]}],
+                                    "files": {name: {"kind": "generated", "content": raw,
+                                                     "sha256": digest(raw.encode())}
+                                              for name, raw in contents.items()}})
+            recipe["order"][side].append(pack_id)
+        return recipe
+
+    def run_generated(self, td, recipe, name="output"):
+        root = Path(td)
+        inputs = root / "inputs"
+        inputs.mkdir(exist_ok=True)
+        (inputs / "unused.bin").write_bytes(b"unused")
+        recipe_path = root / "recipe.json"
+        recipe_path.write_text(json.dumps(recipe), encoding="utf-8")
+        return assembler.assemble(recipe, recipe_path, inputs, root / name)
+
+    def test_rejects_empty_or_non_list_packs(self):
+        for packs in ([], {"test-family-bp": {}}):
+            with self.subTest(packs=packs), tempfile.TemporaryDirectory() as td:
+                recipe, recipe_path, inputs, output = self.setup_case(Path(td))
+                recipe["packs"] = packs
+                with self.assertRaisesRegex(ValueError, "packs must be a nonempty list"):
+                    assembler.assemble(recipe, recipe_path, inputs, output)
+                self.assertFalse(output.exists())
+
+    def test_zip_total_size_limit_is_inclusive(self):
+        raw = make_zip({"a": b"12345", "b": b"67890"})
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            with mock.patch.object(assembler, "MAX_TOTAL", 10):
+                self.assertEqual(set(assembler._validate_zip(archive)), {"a", "b"})
+            with mock.patch.object(assembler, "MAX_TOTAL", 9), \
+                    self.assertRaisesRegex(ValueError, "exceeds uncompressed size limit"):
+                assembler._validate_zip(archive)
+
+    def test_aggregate_name_rejects_windows_reserved_and_control_characters(self):
+        for name in ["family.mcaddon", "my family.mcaddon"]:
+            with self.subTest(name=name):
+                self.assertIs(assembler._safe_aggregate_name(name), True)
+        rejected = ["fam" + char + "ily.mcaddon" for char in '<>:"|?*'] + [
+            "fam\x1fily.mcaddon", "fam\x01ily.mcaddon", "CON.mcaddon", "com1 .mcaddon",
+            "dir/family.mcaddon", "family.zip"]
+        for name in rejected:
+            with self.subTest(name=name):
+                self.assertIs(assembler._safe_aggregate_name(name), False)
+        with tempfile.TemporaryDirectory() as td:
+            recipe, recipe_path, inputs, output = self.setup_case(Path(td))
+            recipe["aggregate_filename"] = "fam\x1fily.mcaddon"
+            with self.assertRaisesRegex(ValueError, "invalid aggregate .mcaddon filename"):
+                assembler.assemble(recipe, recipe_path, inputs, output)
+            self.assertFalse(output.exists())
+
+    def test_successful_assembly_closes_every_archive_reader(self):
+        readers = []
+
+        class RecordingReader(assembler._PackArchiveReader):
+            def __init__(self):
+                super().__init__()
+                readers.append(self)
+
+        with tempfile.TemporaryDirectory() as td:
+            recipe, recipe_path, inputs, output = self.setup_case(Path(td))
+            with mock.patch.object(assembler, "_PackArchiveReader", RecordingReader):
+                assembler.assemble(recipe, recipe_path, inputs, output)
+        self.assertEqual(len(readers), 2)
+        for reader in readers:
+            self.assertIsNone(reader.outer)
+            self.assertIsNone(reader.nested)
+
+    def test_required_behavior_player_owner(self):
+        player = json.dumps({"minecraft:entity": {"description": {"identifier": "minecraft:player"}}})
+        with tempfile.TemporaryDirectory() as td:
+            recipe = self.generated_recipe([("owner", "BP", {"entities/player.json": player}, None)],
+                                           required_behavior_player_owner="owner")
+            result = self.run_generated(td, recipe)
+            self.assertEqual(result["behavior_player_definition"]["pack_id"], "owner")
+            for failure, packs in (("absent", [("owner", "BP", {}, None)]),
+                                   ("other", [("owner", "BP", {}, None),
+                                              ("other", "BP", {"entities/player.json": player}, None)])):
+                recipe = self.generated_recipe(packs, required_behavior_player_owner="owner")
+                with self.subTest(failure=failure), \
+                        self.assertRaisesRegex(ValueError, "required behavior minecraft:player owner differs"):
+                    self.run_generated(td, recipe, failure)
+                self.assertFalse((Path(td) / failure).exists())
+
+    def test_json_replace_requires_present_leaf_with_exact_preimage(self):
+        raw = b'{"enabled": false}'
+        changed = assembler._transform(raw, [{"kind": "json_replace", "pointer": ["enabled"],
+                                              "before": False, "after": True}], "config.json")
+        self.assertEqual(json.loads(changed), {"enabled": True})
+        for pointer, before in ((["enabled"], True), (["missing"], None)):
+            with self.subTest(pointer=pointer), self.assertRaisesRegex(ValueError, "JSON transform preimage differs"):
+                assembler._transform(raw, [{"kind": "json_replace", "pointer": pointer,
+                                            "before": before, "after": True}], "config.json")
+
+    def test_required_resource_player_reads_only_resource_pack_definitions(self):
+        client = json.dumps({"minecraft:client_entity": {"description": {
+            "identifier": "minecraft:player", "scripts": {"variables": {"variable.gun": "public"}},
+            "animations": {"hold": "animation.player.hold"}}}})
+        required = {"owner": "presentation", "variables": {"variable.gun": "public"},
+                    "animations": {"hold": "animation.player.hold"}}
+        packs = [("behavior", "BP", {"entity/player.json": client}, None),
+                 ("presentation", "RP", {"entity/player.json": client}, None)]
+        with tempfile.TemporaryDirectory() as td:
+            result = self.run_generated(td, self.generated_recipe(packs, required_resource_player=required))
+            self.assertEqual(result["resource_player_definition"]["pack_id"], "presentation")
+            self.assertEqual(result["resource_player_definition"]["path"], "entity/player.json")
+            for failure, change in (("owner", {"owner": "behavior"}),
+                                    ("animation", {"animations": {"hold": "animation.player.other"}})):
+                recipe = self.generated_recipe(packs, required_resource_player={**required, **change})
+                with self.subTest(failure=failure), self.assertRaisesRegex(ValueError, "public resource"):
+                    self.run_generated(td, recipe, failure)
+
+    def test_closed_pack_dependencies_require_exact_included_versions(self):
+        def packs(version):
+            return [("behavior", "BP", {}, [{"uuid": "presentation-uuid", "version": version},
+                                            {"module_name": "@minecraft/server", "version": "2.0.0"}]),
+                    ("presentation", "RP", {}, None)]
+
+        with tempfile.TemporaryDirectory() as td:
+            result = self.run_generated(td, self.generated_recipe(packs([1, 0, 0]),
+                                                                  require_closed_pack_dependencies=True))
+            self.assertEqual([pack["id"] for pack in result["packs"]], ["behavior", "presentation"])
+            with self.assertRaisesRegex(ValueError, "required pack dependency version differs"):
+                self.run_generated(td, self.generated_recipe(packs([1, 0, 1]), require_closed_pack_dependencies=True),
+                                   "changed")
+            self.assertFalse((Path(td) / "changed").exists())
+
     def test_release_builder_keeps_toolkit_and_sdk_versions_independent_and_zips_only_allowlist(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "source"

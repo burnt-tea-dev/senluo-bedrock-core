@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import importlib.util
 import io
@@ -5,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 import sys
 
@@ -67,7 +69,8 @@ class InstallerTests(unittest.TestCase):
                 wrapper.apply_post_adapter(output, {"prefixes": {"BP": data[4]}, "post_adapter": post})
             wrapper.ROOT = original_root
 
-    def fixture(self, bad_anchor=False, preimage_override=None, bad_position=False, invalid_json_update=False):
+    def fixture(self, bad_anchor=False, preimage_override=None, bad_position=False, invalid_json_update=False,
+                spec_changes=None):
         bp, rp, gbp = "Cookery BP/", "Cookery RP/", "GrillingPack/"
         target = "scripts/worker.js"
         source = b"export const marker = 1;\n"
@@ -98,6 +101,7 @@ class InstallerTests(unittest.TestCase):
                     "json_updates": [],
                     "copies": {"scripts/core/helper.js": "scripts/api/helper.js"},
                     "owned_helpers": {"scripts/core/helper.js": digest(b"export const sdk=1;\n")}}
+        spec_doc.update(spec_changes or {})
         spec_bytes = json.dumps(spec_doc, sort_keys=True).encode()
         g_manifest = json.dumps({"header": {"uuid": "gbp-uuid", "version": [2, 8, 201]}}).encode()
         if invalid_json_update:
@@ -212,6 +216,82 @@ class InstallerTests(unittest.TestCase):
         cookery.write_bytes(cookery.read_bytes() + b"x")
         with self.assertRaisesRegex(ValueError, "Cookery archive hash"):
             installer.apply_archive(cookery, grilling, data[2])
+
+    def zip_path(self, raw):
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "archive.zip"; path.write_bytes(raw)
+        return path
+
+    def test_zip_entry_count_limit_is_inclusive(self):
+        def entries(count):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as archive:
+                for index in range(count):
+                    archive.writestr(f"e{index}", b"")
+            return self.zip_path(out.getvalue())
+        archive, files = installer._read_zip(entries(20_000))
+        archive.close()
+        self.assertEqual(len(files), 20_000)
+        with self.assertRaisesRegex(ValueError, "too many entries"):
+            installer._read_zip(entries(20_001))
+
+    def test_zip_total_size_limit_is_inclusive(self):
+        path = self.zip_path(make_zip({"a": b"12345", "b": b"67890"}))
+        with mock.patch.object(installer, "MAX_TOTAL", 10):
+            archive, files = installer._read_zip(path)
+            archive.close()
+            self.assertEqual(set(files), {"a", "b"})
+        with mock.patch.object(installer, "MAX_TOTAL", 9), \
+                self.assertRaisesRegex(ValueError, "exceeds uncompressed size limit"):
+            installer._read_zip(path)
+
+    def test_rejects_grilling_declaration_for_other_archive_or_host(self):
+        changed_archive = self.fixture(spec_changes={"archive_sha256": "0" * 64})
+        data = self.fixture()
+        for label, fixture, descriptor in (("archive", changed_archive, changed_archive[2]),
+                                           ("host", data, {**data[2], "host_uuid": "other-uuid"})):
+            cookery, grilling = self.paths(fixture)
+            with self.subTest(label), self.assertRaisesRegex(ValueError, "does not identify the pinned Cookery"):
+                installer.apply_archive(cookery, grilling, descriptor)
+
+    def test_output_version_must_be_newer_than_author_version(self):
+        data = self.fixture()
+        cookery, grilling = self.paths(data)
+        for version in ([1, 6, 4], [1, 6, 3]):
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "must be newer"):
+                installer.apply_archive(cookery, grilling, {**data[2], "output_version": version})
+
+    def test_rejects_unsafe_sdk_copy_destination(self):
+        # Unsafe copy sources are already rejected by the owned_helpers check.
+        data = self.fixture(spec_changes={"copies": {"scripts/core/helper.js": "../helper.js"}})
+        cookery, grilling = self.paths(data)
+        with self.assertRaisesRegex(ValueError, "SDK copy paths must be safe"):
+            installer.apply_archive(cookery, grilling, data[2])
+
+    def test_main_writes_new_output_and_refuses_existing_files_or_inputs(self):
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        cookery, grilling = root / "cookery.mcaddon", root / "grilling.mcaddon"
+        cookery.write_bytes(b"cookery"); grilling.write_bytes(b"grilling")
+        result = (b"adapted", {"output_sha256": digest(b"adapted")})
+
+        def run(output):
+            with mock.patch.object(installer, "apply_archive", return_value=result) as apply, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                installer.main(["--cookery", str(cookery), "--grilling", str(grilling), "--output", str(output)])
+            return apply
+
+        output = root / "out.mcaddon"
+        self.assertEqual(run(output).call_count, 1)
+        self.assertEqual(output.read_bytes(), b"adapted")
+        self.assertEqual(json.loads(Path(str(output) + ".receipt.json").read_text()), result[1])
+        orphan_receipt = root / "other.mcaddon.receipt.json"
+        orphan_receipt.write_text("{}")
+        for target in (output, root / "other.mcaddon", cookery, grilling):
+            with self.subTest(target=target.name), self.assertRaisesRegex(SystemExit, "refusing to overwrite"):
+                run(target)
+        self.assertEqual(cookery.read_bytes(), b"cookery")
+        self.assertEqual(orphan_receipt.read_text(), "{}")
 
 
 if __name__ == "__main__":
